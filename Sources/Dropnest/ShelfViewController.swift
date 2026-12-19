@@ -123,7 +123,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDelegate, NSW
 
     private static let headerHeight: CGFloat = 32
     private static let footerHeight: CGFloat = 40
-    private static let margin: CGFloat = 12
+    private static let margin: CGFloat = 10
     private static let rowSpacing: CGFloat = 6
     private static let columnSpacing: CGFloat = 4
     private static let maxRows = 3
@@ -141,7 +141,12 @@ final class ShelfViewController: NSViewController, NSCollectionViewDelegate, NSW
 
     func fitWindow(animated: Bool) {
         guard let panel else { return }
-        panel.fit(height: Self.height(forItems: store.items.count, width: panel.frame.width), animated: animated)
+        // Permanent scroll bars (the default with a mouse) take width away from the items. Always
+        // allow for one: if it turns out not to be needed, the items only get more room.
+        let scrollBar = scroll.scrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        let height = Self.height(forItems: store.items.count, width: panel.frame.width - scrollBar)
+        panel.fit(height: height, animated: animated)
     }
 
     // MARK: Showing items

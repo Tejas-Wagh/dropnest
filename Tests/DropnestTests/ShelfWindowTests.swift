@@ -92,6 +92,20 @@ struct ShelfWindowTests {
         try snapshot("cleared", .aqua)
     }
 
+    /// With a mouse attached, macOS shows permanent scroll bars that take up width.
+    @Test(arguments: [false, true]) func threeRowsFitWithEitherKindOfScrollBar(permanent: Bool) throws {
+        let scroll = collection.enclosingScrollView!
+        scroll.scrollerStyle = permanent ? .legacy : .overlay
+        shelf.add(try files("1.txt", "2.txt", "3.txt", "4.txt", "5.txt", "6.txt"))
+        for width in stride(from: CGFloat(300), through: 720, by: 10) {
+            panel.setFrame(NSRect(x: 0, y: 0, width: width, height: panel.frame.height), display: false)
+            shelf.fitWindow(animated: false)
+            panel.contentView!.layoutSubtreeIfNeeded()
+            collection.layoutSubtreeIfNeeded()
+            #expect(collection.frame.height <= scroll.contentSize.height, "at width \(width)")
+        }
+    }
+
     @Test func removeButtonTakesOffOnlyThatItem() throws {
         shelf.add(try files("a.txt", "b.txt"))
         let before = store.items
