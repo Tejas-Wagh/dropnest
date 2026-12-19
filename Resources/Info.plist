@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>io.github.tejas-wagh.dropnest</string>
+	<key>CFBundleName</key><string>Dropnest</string>
+	<key>CFBundleDisplayName</key><string>Dropnest</string>
+	<key>CFBundleExecutable</key><string>Dropnest</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<!-- Both versions are filled in by scripts/build-app.sh -->
+	<key>CFBundleShortVersionString</key><string>0.0.0</string>
+	<key>CFBundleVersion</key><string>0</string>
+	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+	<!-- Lives in the menu bar: no Dock icon -->
+	<key>LSUIElement</key><true/>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSHumanReadableCopyright</key><string>MIT License</string>
+	<key>NSDesktopFolderUsageDescription</key><string>Dropnest needs this to show and copy files you put on the shelf from your Desktop.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Dropnest needs this to show and copy files you put on the shelf from your Documents folder.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Dropnest needs this to show and copy files you put on the shelf from your Downloads folder.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Dropnest needs this to show and copy files you put on the shelf from external disks.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>Dropnest needs this to show and copy files you put on the shelf from network disks.</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMessage</key><string>addToShelf</string>
+			<key>NSPortName</key><string>Dropnest</string>
+			<key>NSMenuItem</key><dict><key>default</key><string>Add to Dropnest</string></dict>
+			<key>NSSendFileTypes</key><array><string>public.item</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>

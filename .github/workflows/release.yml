@@ -1,0 +1,17 @@
+# Push a tag such as v1.2.0 to publish a release with the DMG attached.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/test.sh
+      - run: scripts/build-app.sh "$GITHUB_REF_NAME"
+      - run: gh release create "$GITHUB_REF_NAME" dist/*.dmg --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
