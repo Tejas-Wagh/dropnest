@@ -2,6 +2,13 @@
 <h1 align="center">Dropnest</h1>
 <p align="center">A free, open-source shelf for your Mac. Drop files on it, go where you need them, drag them back out.</p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="Resources/screenshot-dark.png">
+    <img src="Resources/screenshot-light.png" width="386" alt="The Dropnest shelf holding two pictures, two PDFs and a folder, with a Drag all 5 button to take everything at once">
+  </picture>
+</p>
+
 Dropnest sits in the menu bar. Use it to gather files from different folders, then put them all somewhere else in one go, without juggling Finder windows.
 
 ## Install
