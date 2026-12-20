@@ -5,6 +5,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let login = NSButton(checkboxWithTitle: "Open Dropnest when I log in", target: nil, action: nil)
     private let removeAfter = NSButton(checkboxWithTitle: "Take items off the shelf once I drag them out", target: nil, action: nil)
     private let trigger = NSPopUpButton()
+    private let retention = NSPopUpButton()
     private let shortcut = ShortcutButton(combo: Preferences.shortcut)
 
     init() {
@@ -24,12 +25,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         trigger.target = self
         trigger.action = #selector(changeTrigger)
         trigger.setAccessibilityLabel("Show the shelf")
+        retention.addItems(withTitles: Retention.allCases.map(\.title))
+        retention.selectItem(at: Retention.allCases.firstIndex(of: Preferences.retention) ?? 0)
+        retention.target = self
+        retention.action = #selector(changeRetention)
+        retention.setAccessibilityLabel("Keep files in the Dropnest folder after they leave the shelf")
+        retention.toolTip = "After that, they go to the Trash. Your originals are never touched."
         shortcut.onChange = { [weak self] in self?.changeShortcut($0) }
 
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: "Show the shelf:"), trigger],
             [NSTextField(labelWithString: "Shortcut:"), shortcut],
             [NSTextField(labelWithString: "Dragging out:"), removeAfter],
+            [NSTextField(labelWithString: "Keep used files:"), retention],
             [NSTextField(labelWithString: "Startup:"), login],
         ])
         grid.column(at: 0).xPlacement = .trailing
@@ -62,6 +70,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) { shortcut.stop() }
 
     @objc private func changeTrigger() { Preferences.showTrigger = ShowTrigger.allCases[trigger.indexOfSelectedItem] }
+    @objc private func changeRetention() { Preferences.retention = Retention.allCases[retention.indexOfSelectedItem] }
     @objc private func toggleRemoveAfter() { Preferences.removeAfterDraggingOut = removeAfter.state == .on }
 
     private func changeShortcut(_ combo: KeyCombo?) {

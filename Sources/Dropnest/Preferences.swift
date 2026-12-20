@@ -1,5 +1,29 @@
 import AppKit
 
+/// How long files stay in the Dropnest folder after leaving the shelf.
+enum Retention: String, CaseIterable {
+    case day, week, month, forever
+
+    var title: String {
+        switch self {
+        case .day: return "For a day"
+        case .week: return "For a week"
+        case .month: return "For a month"
+        case .forever: return "Until I delete them"
+        }
+    }
+
+    /// nil means never clean up.
+    var seconds: TimeInterval? {
+        switch self {
+        case .day: return 86_400
+        case .week: return 7 * 86_400
+        case .month: return 30 * 86_400
+        case .forever: return nil
+        }
+    }
+}
+
 enum ShowTrigger: String, CaseIterable {
     case shake, dragStart, never
 
@@ -7,7 +31,7 @@ enum ShowTrigger: String, CaseIterable {
         switch self {
         case .shake: return "When I shake the pointer while dragging"
         case .dragStart: return "As soon as I start dragging a file"
-        case .never: return "Only when I open it myself"
+        case .never: return "Only at the menu bar"
         }
     }
 }
@@ -22,8 +46,13 @@ enum Preferences {
     }
 
     static var removeAfterDraggingOut: Bool {
-        get { defaults.bool(forKey: "removeAfterDraggingOut") }
+        get { defaults.object(forKey: "removeAfterDraggingOut") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "removeAfterDraggingOut") }
+    }
+
+    static var retention: Retention {
+        get { defaults.string(forKey: "retention").flatMap(Retention.init) ?? .week }
+        set { defaults.set(newValue.rawValue, forKey: "retention") }
     }
 
     /// nil means the user switched the shortcut off.

@@ -17,18 +17,17 @@ struct DropReader {
         return queue
     }()
 
-    /// Returns false if there was nothing usable.
+    /// Starts taking in what's there. Returns nil if there was nothing usable.
     @discardableResult
-    func read(_ pasteboard: NSPasteboard) -> Bool {
+    func read(_ pasteboard: NSPasteboard) -> Task<Void, Never>? {
         let filesOnly: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: filesOnly) as? [URL], !urls.isEmpty {
-            completion(store.add(urls))
-            return true
+            return Task { completion(await store.add(urls)) }
         }
         if let promises = pasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver],
            !promises.isEmpty {
             promises.forEach(receive)
-            return true
+            return Task {}
         }
         let link = (pasteboard.readObjects(forClasses: [NSURL.self]) as? [URL])?.first
         let text = pasteboard.string(forType: .string).flatMap {
@@ -42,7 +41,7 @@ struct DropReader {
         if let link {
             let title = pasteboard.string(forType: .init("public.url-name")) ?? link.host ?? "Link"
             guard let data = try? PropertyListSerialization.data(
-                fromPropertyList: ["URL": link.absoluteString], format: .xml, options: 0) else { return false }
+                fromPropertyList: ["URL": link.absoluteString], format: .xml, options: 0) else { return nil }
             return save(data, "\(title).webloc")
         }
         if let text {
@@ -50,16 +49,13 @@ struct DropReader {
                 .first { !$0.allSatisfy(\.isWhitespace) }.map { String($0.prefix(40)) } ?? "Text"
             return save(Data(text.utf8), "\(firstLine).txt")
         }
-        return false
+        return nil
     }
 
-    private func save(_ data: Data, _ name: String) -> Bool {
-        do {
-            completion(try store.add(data: data, named: name))
-        } catch {
-            completion(.init(failed: [name]))
+    private func save(_ data: Data, _ name: String) -> Task<Void, Never> {
+        Task {
+            do { completion(try await store.add(data: data, named: name)) } catch { completion(.init(failed: [name])) }
         }
-        return true
     }
 
     /// Apps like Photos and Mail hand over a promise and write the file once we say where.
@@ -68,8 +64,8 @@ struct DropReader {
             return completion(.init(failed: promise.fileNames))
         }
         promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: Self.promiseQueue) { url, error in
-            DispatchQueue.main.async {
-                completion(error == nil ? store.add([url]) : .init(failed: [url.lastPathComponent]))
+            Task { @MainActor in
+                completion(error == nil ? await store.add([url]) : .init(failed: [url.lastPathComponent]))
             }
         }
     }
@@ -91,6 +87,8 @@ struct DropReader {
 class DropView: NSView {
     var onDrop: ((NSPasteboard) -> Bool)?
     var onHover: ((Bool) -> Void)?
+    /// The drag is over, wherever it ended.
+    var onDragEnded: (() -> Void)?
 
     func acceptDrops() { registerForDraggedTypes(DropReader.acceptedTypes) }
 
@@ -102,7 +100,10 @@ class DropView: NSView {
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { operation(for: sender) }
     override func draggingExited(_ sender: NSDraggingInfo?) { onHover?(false) }
-    override func draggingEnded(_ sender: NSDraggingInfo) { onHover?(false) }
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        onHover?(false)
+        onDragEnded?()
+    }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { onDrop?(sender.draggingPasteboard) ?? false }
 
     private func operation(for sender: NSDraggingInfo) -> NSDragOperation {

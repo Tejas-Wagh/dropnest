@@ -82,6 +82,19 @@ final class ToastView: NSView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
+    func hide() {
+        timer?.invalidate()
+        isHidden = true
+    }
+
+    /// Stays up until something else is shown or `hide` is called.
+    func showProgress(_ text: String) {
+        show(text, isError: false)
+        timer?.invalidate()
+        icon.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: nil)
+        icon.contentTintColor = .controlAccentColor
+    }
+
     func show(_ text: String, isError: Bool) {
         label.stringValue = text
         icon.image = NSImage(systemSymbolName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",

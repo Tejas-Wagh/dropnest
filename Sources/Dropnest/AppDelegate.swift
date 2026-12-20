@@ -13,7 +13,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         quitIfAlreadyRunning()
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        store = ShelfStore(directory: support.appendingPathComponent("Dropnest", isDirectory: true))
+        // The home folder itself is open to every app, unlike Desktop, Documents and Downloads, so
+        // keeping the files here means macOS has no reason to ask for permission.
+        let files = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Dropnest", isDirectory: true)
+        store = ShelfStore(directory: support.appendingPathComponent("Dropnest", isDirectory: true), filesDirectory: files)
         shelf = ShelfViewController(store: store)
         panel = ShelfPanel(content: shelf)
         store.onChange = { [weak self] in
@@ -30,9 +33,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.servicesProvider = self
         GlobalShortcut.shared.action = { [weak self] in self?.toggleShelf(nil) }
         GlobalShortcut.shared.register(Preferences.shortcut)
+        dragMonitor.onDragStarted = { [weak self] in self?.setDragInProgress(true) }
         dragMonitor.onTrigger = { [weak self] in self?.panel.showForDrag() }
-        dragMonitor.onDragEnded = { [weak self] in self?.hideIfNothingWasDropped() }
+        dragMonitor.onMenuBarReached = { [weak self] in self?.showShelf(under: $0) }
+        dragMonitor.onDragEnded = { [weak self] in self?.dragEnded() }
+        shelf.onDragEnded = { [weak self] in self?.dragEnded() }
         dragMonitor.start()
+        cleanUpOldFiles()
+        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cleanUpOldFiles() }
+        }
         shelf.refresh()
         if Preferences.isFirstLaunch() {
             // Give the menu bar a moment to place the icon, so the shelf opens beneath it.
@@ -49,11 +59,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Opening and closing
 
+    private var iconFrame: NSRect? {
+        statusItem.button.flatMap { $0.window?.convertToScreen($0.convert($0.bounds, to: nil)) }
+    }
+
     private func showShelf(takingFocus: Bool = true) {
-        let button = statusItem.button
-        let anchor = button.flatMap { button in button.window?.convertToScreen(button.convert(button.bounds, to: nil)) }
-        panel.show(below: anchor, takingFocus: takingFocus)
+        panel.show(below: iconFrame, takingFocus: takingFocus)
         if takingFocus { shelf.prepareForKeyboard() }
+    }
+
+    /// A drag reached the menu bar: open right there, or under our icon if that's close by.
+    private func showShelf(under spot: NSRect) {
+        let icon = iconFrame.flatMap { abs($0.midX - spot.midX) < 170 && $0.intersects(spot.insetBy(dx: -170, dy: 0)) ? $0 : nil }
+        panel.show(below: icon ?? spot, takingFocus: false)
+    }
+
+    private var isDragInProgress = false
+
+    private func setDragInProgress(_ dragging: Bool) {
+        isDragInProgress = dragging
+        shelf.setDragInProgress(dragging)
+        updateStatusIcon()
+    }
+
+    private func dragEnded() {
+        setDragInProgress(false)
+        hideIfNothingWasDropped()
+    }
+
+    private func cleanUpOldFiles() {
+        if let age = Preferences.retention.seconds { store.cleanUp(olderThan: age) }
     }
 
     @objc private func toggleShelf(_ sender: Any?) {
@@ -96,9 +131,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         catcher.autoresizingMask = [.width, .height]
         catcher.onDrop = { [weak self] in self?.shelf.read($0) ?? false }
         catcher.onHover = { [weak self] hovering in
-            self?.statusItem.button?.highlight(hovering)
-            if hovering { self?.showShelf(takingFocus: false) }
+            guard hovering else { return }
+            self?.setDragInProgress(true)
+            self?.showShelf(takingFocus: false)
         }
+        catcher.onDragEnded = { [weak self] in self?.dragEnded() }
         catcher.acceptDrops()
         button.addSubview(catcher)
         updateStatusIcon()
@@ -106,11 +143,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateStatusIcon() {
         let count = store.items.count
-        let name = count == 0 ? "tray" : "tray.full.fill"
+        let name = isDragInProgress ? "tray.and.arrow.down.fill" : count == 0 ? "tray" : "tray.full.fill"
         let description = count == 0 ? "Dropnest, empty" : "Dropnest, \(count) item\(count == 1 ? "" : "s")"
         statusItem.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: description)
         statusItem.button?.setAccessibilityLabel(description)
         statusItem.button?.toolTip = description
+        statusItem.button?.highlight(isDragInProgress)
     }
 
     @objc private func statusItemClicked() {
@@ -149,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Add Files…", #selector(ShelfViewController.addFiles(_:)), "o", target: shelf),
             item("Paste", #selector(ShelfViewController.paste(_:)), "v", target: shelf),
             item("Undo Remove", #selector(ShelfViewController.undoRemoval(_:)), "z", target: shelf),
+            item("Open Dropnest Folder", #selector(ShelfViewController.showFilesFolder(_:)), target: shelf),
             item("Clear Shelf", #selector(ShelfViewController.clearShelf(_:)), target: shelf),
             .separator(),
             item("Settings…", #selector(showSettings(_:)), ",", target: self),

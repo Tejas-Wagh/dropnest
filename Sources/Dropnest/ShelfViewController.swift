@@ -17,6 +17,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDelegate, NSW
     private var source: NSCollectionViewDiffableDataSource<Int, UUID>!
     private var draggedIDs: Set<UUID> = []
     var moreMenu: NSMenu?
+    /// The drag that had the shelf's attention is over.
+    var onDragEnded: (() -> Void)?
+    /// What is being brought in at the moment.
+    private(set) var arrival: Task<Void, Never>?
 
     private var panel: ShelfPanel? { view.window as? ShelfPanel }
 
@@ -34,6 +38,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDelegate, NSW
         root.material = .popover
         root.state = .active
         root.drop.onDrop = { [weak self] in self?.read($0) ?? false }
+        root.drop.onDragEnded = { [weak self] in self?.onDragEnded?() }
         root.onMouseEntered = { [weak self] in self?.refresh() }
         view = root
 
@@ -81,7 +86,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDelegate, NSW
         let clear = FirstClickButton(title: "Clear", target: self, action: #selector(clearShelf(_:)))
         clear.bezelStyle = .rounded
         clear.controlSize = .small
-        clear.toolTip = "Take everything off the shelf. Your original files are not deleted."
+        clear.toolTip = "Take everything off the shelf. Your original files are not touched."
         clear.setAccessibilityLabel("Clear shelf")
         clear.setAccessibilityHelp(clear.toolTip)
         footer.setViews([dragAll], in: .leading)
@@ -233,15 +238,35 @@ final class ShelfViewController: NSViewController, NSCollectionViewDelegate, NSW
 
     // MARK: Putting things in
 
+    /// Lights up the drop area while a file is being dragged, before it even gets here.
+    func setDragInProgress(_ dragging: Bool) { (view as? ShelfRootView)?.isInviting = dragging }
+
     @discardableResult
     func read(_ pasteboard: NSPasteboard) -> Bool {
-        panel?.keepOpen()
-        return DropReader(store: store) { [weak self] in self?.report($0) }.read(pasteboard)
+        guard let task = DropReader(store: store, completion: { [weak self] in self?.report($0) }).read(pasteboard)
+        else { return false }
+        track(task)
+        return true
     }
 
-    func add(_ urls: [URL]) { report(store.add(urls)) }
+    @discardableResult
+    func add(_ urls: [URL]) -> Task<Void, Never> {
+        let task = Task { report(await store.add(urls)) }
+        track(task)
+        return task
+    }
+
+    private func track(_ task: Task<Void, Never>) {
+        panel?.keepOpen()
+        arrival = task
+        // Copies on the same disk are instant; say something only when it takes a while.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            if let self, self.store.isCopying { self.toast.showProgress("Copying…") }
+        }
+    }
 
     private func report(_ result: ShelfStore.AddResult) {
+        if !store.isCopying { toast.hide() }
         // Point out what was already here; new arrivals speak for themselves.
         select(Set(result.added.isEmpty ? result.alreadyHeld : []))
         if !result.failed.isEmpty {
@@ -321,7 +346,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDelegate, NSW
             let outcome = await Task.detached { FileTransfer.run(mode, items.map(\.url), to: folder) }.value
             if mode == .move {
                 let moved = Set(outcome.succeeded)
-                store.remove(Set(items.filter { moved.contains($0.url) }.map(\.id)))
+                store.forget(Set(items.filter { moved.contains($0.url) }.map(\.id)))
             }
             if let failure = outcome.failures.first {
                 let others = outcome.failures.count - 1
@@ -333,6 +358,8 @@ final class ShelfViewController: NSViewController, NSCollectionViewDelegate, NSW
     }
 
     // MARK: Other actions
+
+    @objc func showFilesFolder(_ sender: Any?) { NSWorkspace.shared.open(store.filesDirectory) }
 
     @objc func openItems(_ sender: Any?) { usableSelection.forEach { NSWorkspace.shared.open($0.url) } }
     @objc func showInFinder(_ sender: Any?) { NSWorkspace.shared.activateFileViewerSelecting(usableSelection.map(\.url)) }
@@ -405,7 +432,7 @@ final class ShelfViewController: NSViewController, NSCollectionViewDelegate, NSW
         case #selector(removeItems(_:)): return !selectedIDs.isEmpty
         case #selector(clearShelf(_:)): return !store.items.isEmpty
         case #selector(undoRemoval(_:)): return store.canUndoRemove
-        case #selector(addFiles(_:)), #selector(paste(_:)): return true
+        case #selector(addFiles(_:)), #selector(paste(_:)), #selector(showFilesFolder(_:)): return true
         default: return !usableSelection.isEmpty
         }
     }
@@ -446,6 +473,10 @@ final class ShelfViewController: NSViewController, NSCollectionViewDelegate, NSW
 private final class ShelfRootView: NSVisualEffectView {
     let drop = DropView()
     private let outline = OutlineView()
+    /// A file is being dragged somewhere on screen.
+    var isInviting = false { didSet { updateOutline() } }
+    /// …and it's over the shelf right now.
+    private var isHovered = false { didSet { updateOutline() } }
     var onMouseEntered: (() -> Void)?
 
     init() {
@@ -457,21 +488,27 @@ private final class ShelfRootView: NSVisualEffectView {
         }
         outline.isHidden = true
         drop.acceptDrops()
-        drop.onHover = { [outline] in outline.isHidden = !$0 }
+        drop.onHover = { [weak self] in self?.isHovered = $0 }
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     override func mouseEntered(with event: NSEvent) { onMouseEntered?() }
 
+    private func updateOutline() {
+        outline.isHidden = !isInviting && !isHovered
+        outline.isStrong = isHovered
+    }
+
     private final class OutlineView: NSView {
+        var isStrong = false { didSet { needsDisplay = true } }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func draw(_ dirtyRect: NSRect) {
             let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 7, dy: 7), xRadius: 14, yRadius: 14)
-            NSColor.controlAccentColor.withAlphaComponent(0.15).setFill()
+            NSColor.controlAccentColor.withAlphaComponent(isStrong ? 0.28 : 0.12).setFill()
             path.fill()
             NSColor.controlAccentColor.setStroke()
-            path.lineWidth = 3
+            path.lineWidth = isStrong ? 4 : 2.5
             path.stroke()
         }
     }

@@ -17,7 +17,8 @@ struct ShelfWindowTests {
         _ = NSApplication.shared
         root = FileManager.default.temporaryDirectory.appendingPathComponent("dropnest-ui-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        store = ShelfStore(directory: root.appendingPathComponent("shelf"), ephemeralRoots: [])
+        store = ShelfStore(directory: root.appendingPathComponent("shelf"), filesDirectory: root.appendingPathComponent("Dropnest"),
+                           trash: { try FileManager.default.removeItem(at: $0) })
         shelf = ShelfViewController(store: store)
         panel = ShelfPanel(content: shelf)
         store.onChange = { [shelf] in shelf.reload(animated: false) }
@@ -52,6 +53,7 @@ struct ShelfWindowTests {
         try snapshot("empty", .aqua)
         pasteboard.writeObjects(try files("Report.txt", "Budget.csv", "A rather long file name for a shelf.txt") as [NSURL])
         #expect(shelf.read(pasteboard))
+        await shelf.arrival?.value
         #expect(store.items.count == 3)
         panel.contentView!.layoutSubtreeIfNeeded()
         let labels = all(ShelfItemCell.CellView.self).compactMap { $0.accessibilityLabel() }
@@ -67,12 +69,12 @@ struct ShelfWindowTests {
 
     @Test func windowGrowsWithItsContentsAndKeepsItsTopEdge() async throws {
         let top = panel.frame.maxY, empty = panel.frame.height
-        shelf.add(try files("1.txt", "2.txt", "3.txt"))
+        await shelf.add(try files("1.txt", "2.txt", "3.txt")).value
         #expect(panel.frame.height == empty)
-        shelf.add(try files("4.txt"))
+        await shelf.add(try files("4.txt")).value
         let twoRows = panel.frame.height
         #expect(twoRows > empty && panel.frame.maxY == top)
-        shelf.add(try files("5.txt", "6.txt", "7.txt", "8.txt", "9.txt"))
+        await shelf.add(try files("5.txt", "6.txt", "7.txt", "8.txt", "9.txt")).value
         let threeRows = panel.frame.height
         #expect(threeRows > twoRows)
         panel.contentView!.layoutSubtreeIfNeeded()
@@ -81,9 +83,9 @@ struct ShelfWindowTests {
         try await Task.sleep(for: .seconds(1))
         try snapshot("three-rows", .aqua)
         // …until there's too much, and then the window stops growing.
-        shelf.add(try files("10.txt"))
+        await shelf.add(try files("10.txt")).value
         let full = panel.frame.height
-        shelf.add(try files("11.txt", "12.txt", "13.txt", "14.txt", "15.txt", "16.txt"))
+        await shelf.add(try files("11.txt", "12.txt", "13.txt", "14.txt", "15.txt", "16.txt")).value
         #expect(panel.frame.height == full && full < threeRows + ShelfItemCell.size.height)
         try await Task.sleep(for: .seconds(1))
         try snapshot("scrolling", .darkAqua)
@@ -93,10 +95,10 @@ struct ShelfWindowTests {
     }
 
     /// With a mouse attached, macOS shows permanent scroll bars that take up width.
-    @Test(arguments: [false, true]) func threeRowsFitWithEitherKindOfScrollBar(permanent: Bool) throws {
+    @Test(arguments: [false, true]) func threeRowsFitWithEitherKindOfScrollBar(permanent: Bool) async throws {
         let scroll = collection.enclosingScrollView!
         scroll.scrollerStyle = permanent ? .legacy : .overlay
-        shelf.add(try files("1.txt", "2.txt", "3.txt", "4.txt", "5.txt", "6.txt"))
+        await shelf.add(try files("1.txt", "2.txt", "3.txt", "4.txt", "5.txt", "6.txt")).value
         for width in stride(from: CGFloat(300), through: 720, by: 10) {
             panel.setFrame(NSRect(x: 0, y: 0, width: width, height: panel.frame.height), display: false)
             shelf.fitWindow(animated: false)
@@ -106,8 +108,8 @@ struct ShelfWindowTests {
         }
     }
 
-    @Test func removeButtonTakesOffOnlyThatItem() throws {
-        shelf.add(try files("a.txt", "b.txt"))
+    @Test func removeButtonTakesOffOnlyThatItem() async throws {
+        await shelf.add(try files("a.txt", "b.txt")).value
         let before = store.items
         panel.contentView!.layoutSubtreeIfNeeded()
         let cell = try #require(all(ShelfItemCell.CellView.self).first { $0.item?.id == before[0].id })
@@ -126,18 +128,18 @@ struct ShelfWindowTests {
         #expect(frame.hitTest(center) === more)
     }
 
-    @Test func allItemsHandleIsOnlyAsWideAsItsLabel() throws {
-        shelf.add(try files("a.txt", "b.txt"))
+    @Test func allItemsHandleIsOnlyAsWideAsItsLabel() async throws {
+        await shelf.add(try files("a.txt", "b.txt")).value
         panel.contentView!.layoutSubtreeIfNeeded()
         #expect(all(DragAllView.self)[0].frame.width < 140)
     }
 
-    @Test func darkModeColorsAreLight() throws {
+    @Test func darkModeColorsAreLight() async throws {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         defer { NSApp.appearance = nil }
         let darkShelf = ShelfViewController(store: store)
         let darkPanel = ShelfPanel(content: darkShelf)
-        darkShelf.add(try files("a.txt"))
+        await darkShelf.add(try files("a.txt")).value
         for label in all(NSTextField.self, in: darkPanel.contentView!) where !label.stringValue.isEmpty {
             label.effectiveAppearance.performAsCurrentDrawingAppearance {
                 // Secondary text on a translucent window is a mid-gray that macOS blends itself.
@@ -148,34 +150,71 @@ struct ShelfWindowTests {
         }
     }
 
-    @Test func textLinksAndImagesBecomeFiles() throws {
+    @Test func textLinksAndImagesBecomeFiles() async throws {
         pasteboard.setString("Buy milk\nand bread", forType: .string)
         #expect(shelf.read(pasteboard))
+        await shelf.arrival?.value
         pasteboard.clearContents()
         pasteboard.writeObjects([URL(string: "https://example.com/page")! as NSURL])
         #expect(shelf.read(pasteboard))
+        await shelf.arrival?.value
         pasteboard.clearContents()
         pasteboard.writeObjects([NSImage(size: NSSize(width: 4, height: 4), flipped: false) { NSColor.red.setFill(); $0.fill(); return true }])
         #expect(shelf.read(pasteboard))
+        await shelf.arrival?.value
         let names = store.items.map(\.url.lastPathComponent)
         #expect(names.count == 3 && names[0] == "Buy milk.txt" && names[1] == "example.com.webloc" && names[2].hasSuffix(".png"))
         #expect(try String(contentsOf: store.items[0].url, encoding: .utf8) == "Buy milk\nand bread")
     }
 
+    @Test func lightsUpWhileAFileIsBeingDragged() throws {
+        func outline() -> NSView { panel.contentView!.subviews.last! }
+        #expect(outline().isHidden)
+        shelf.setDragInProgress(true)
+        #expect(!outline().isHidden)
+        try snapshot("drag-started", .aqua)
+        shelf.setDragInProgress(false)
+        #expect(outline().isHidden)
+    }
+
+    @Test func menuBarIsRecognisedOnAnyScreen() {
+        let screen = NSRect(x: 0, y: 0, width: 1470, height: 956), visible = NSRect(x: 0, y: 60, width: 1470, height: 863)
+        func hit(_ x: CGFloat, _ y: CGFloat) -> NSRect? { DragMonitor.menuBarArea(under: NSPoint(x: x, y: y), screen: screen, visible: visible) }
+        #expect(hit(700, 956) != nil && hit(700, 940) != nil && hit(700, 925) != nil)
+        #expect(hit(700, 900) == nil && hit(700, 100) == nil)
+        #expect(hit(1600, 940) == nil && hit(700, 1200) == nil)
+        // Hidden menu bar, and a second screen above the first.
+        let above = NSRect(x: 0, y: 956, width: 1920, height: 1080)
+        #expect(DragMonitor.menuBarArea(under: NSPoint(x: 50, y: 2030), screen: above, visible: above) != nil)
+        #expect(DragMonitor.menuBarArea(under: NSPoint(x: 50, y: 960), screen: above, visible: above) == nil)
+    }
+
+    @Test func itemsLeaveTheShelfOnlyAfterASuccessfulDrag() async throws {
+        await shelf.add(try files("a.txt", "b.txt")).value
+        let handle = all(DragAllView.self)[0]
+        handle.onDragEnded?([])
+        #expect(store.items.count == 2)
+        handle.onDragEnded?(.copy)
+        #expect(store.items.isEmpty)
+        // The files stay behind, since the other app may still be reading them.
+        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Dropnest/a.txt").path))
+        shelf.undoRemoval(nil)
+        #expect(store.items.count == 2)
+    }
+
     @Test func emptyPasteboardIsRefused() { #expect(!shelf.read(pasteboard)) }
 
     @Test func draggingOutOffersTheFileItself() async throws {
-        let urls = try files("a.txt", "b.txt")
-        shelf.add(urls)
+        await shelf.add(try files("a.txt", "b.txt")).value
         let first = IndexPath(item: 0, section: 0)
         #expect(shelf.collectionView(collection, pasteboardWriterForItemAt: first) as? URL == store.items[0].url)
-        try FileManager.default.removeItem(at: urls[0])
+        try FileManager.default.removeItem(at: store.items[0].url)
         await store.refresh()
         #expect(shelf.collectionView(collection, pasteboardWriterForItemAt: first) == nil)
     }
 
-    @Test func removeSelectsTheNextItemAndUndoRestores() throws {
-        shelf.add(try files("a.txt", "b.txt", "c.txt"))
+    @Test func removeSelectsTheNextItemAndUndoRestores() async throws {
+        await shelf.add(try files("a.txt", "b.txt", "c.txt")).value
         let before = store.items
         collection.selectionIndexPaths = [IndexPath(item: 1, section: 0)]
         shelf.removeItems(nil)

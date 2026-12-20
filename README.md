@@ -16,7 +16,7 @@ Requires macOS 13 Ventura or later, on Apple silicon or Intel.
 
 **Put things in**
 
-- Drag files onto the shelf or the menu bar icon.
+- Drag files to the menu bar. The icon lights up as soon as you start dragging, and the shelf opens when you get there.
 - While dragging a file, shake the pointer from side to side and the shelf opens next to it.
 - Right-click files in Finder ▸ **Services ▸ Add to Dropnest**.
 - Copy files, text, a link or a picture anywhere, then press ⌘V in the shelf.
@@ -27,7 +27,7 @@ Requires macOS 13 Ventura or later, on Apple silicon or Intel.
 - Press ⌘C, then paste in Finder or another app.
 - Right-click ▸ **Copy to Folder…** or **Move to Folder…**
 
-Dragging out always makes a copy. Your originals stay where they are unless you choose **Move to Folder…**
+Once you've dragged something out, it leaves the shelf (you can turn that off in Settings). ⌘Z brings it back.
 
 ### Keyboard
 
@@ -38,7 +38,7 @@ Dragging out always makes a copy. Your originals stay where they are unless you 
 | Space | Quick Look |
 | Return | Open |
 | ⌘C / ⌘V | Copy from / paste onto the shelf |
-| ⇧⌘C / ⇧⌘M | Copy / move to a folder |
+| ⇧⌘C / ⇧⌘M | Copy to a folder / move there and take off the shelf |
 | ⌘R | Show in Finder |
 | Delete | Take off the shelf |
 | ⌘Z | Undo taking off |
@@ -50,8 +50,11 @@ Everything you can do by dragging can also be done from the keyboard. Items have
 
 ## Where your files are
 
-- Files already on your Mac are **not** duplicated. The shelf remembers where they are and follows them if they're moved or renamed. If you delete an original, its item fades and can no longer be used.
-- Things without a file of their own (pasted text, pictures from a browser) are saved in `~/Library/Application Support/Dropnest`. They are deleted the next time Dropnest starts after you take them off the shelf.
+- Whatever you drop is **copied** to the `Dropnest` folder in your home folder. Your originals are never changed, moved or deleted. On the same disk, macOS makes these copies without using extra space.
+- Because the app works only with its own folder, macOS doesn't keep asking whether it may access Desktop, Documents or Downloads.
+- Files that leave the shelf stay in the folder for a week, then go to the Trash. You can choose a day, a month or forever in Settings. Open the folder any time from the **⋯** menu.
+- Some apps, such as video editors, link to files instead of importing them. For those, use **Copy to Folder…** first, or set Dropnest to keep files forever.
+- Anything you put in the folder yourself is left alone.
 - Dropnest makes no network connections and collects nothing.
 
 ## Build it yourself

@@ -64,7 +64,7 @@ final class ShelfPanel: NSPanel {
         orderFrontRegardless()
     }
 
-    /// Opens under the menu bar icon.
+    /// Opens under `anchor`, the menu bar icon or the spot in the menu bar a drag has reached.
     func show(below anchor: NSRect?, takingFocus: Bool) {
         if takingFocus { isTentative = false }
         if !isVisible {

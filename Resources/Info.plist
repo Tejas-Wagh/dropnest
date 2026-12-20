@@ -20,11 +20,11 @@
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSHumanReadableCopyright</key><string>MIT License</string>
-	<key>NSDesktopFolderUsageDescription</key><string>Dropnest needs this to show and copy files you put on the shelf from your Desktop.</string>
-	<key>NSDocumentsFolderUsageDescription</key><string>Dropnest needs this to show and copy files you put on the shelf from your Documents folder.</string>
-	<key>NSDownloadsFolderUsageDescription</key><string>Dropnest needs this to show and copy files you put on the shelf from your Downloads folder.</string>
-	<key>NSRemovableVolumesUsageDescription</key><string>Dropnest needs this to show and copy files you put on the shelf from external disks.</string>
-	<key>NSNetworkVolumesUsageDescription</key><string>Dropnest needs this to show and copy files you put on the shelf from network disks.</string>
+	<key>NSDesktopFolderUsageDescription</key><string>Dropnest needs this to copy files you put on the shelf from your Desktop.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Dropnest needs this to copy files you put on the shelf from your Documents folder.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Dropnest needs this to copy files you put on the shelf from your Downloads folder.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Dropnest needs this to copy files you put on the shelf from external disks.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>Dropnest needs this to copy files you put on the shelf from network disks.</string>
 	<key>NSServices</key>
 	<array>
 		<dict>

@@ -3,21 +3,29 @@ import Testing
 @testable import DropnestCore
 
 @MainActor
-struct ShelfStoreTests {
+final class ShelfStoreTests {
     let root: URL
-    let shelf: URL
+    let support: URL
+    let nest: URL
     let docs: URL
     let fm = FileManager.default
+    var trashed: [String] = []
 
     init() throws {
         root = fm.temporaryDirectory.appendingPathComponent("dropnest-\(UUID().uuidString)").resolvingSymlinksInPath()
-        shelf = root.appendingPathComponent("shelf")
+        support = root.appendingPathComponent("support")
+        nest = root.appendingPathComponent("Dropnest")
         docs = root.appendingPathComponent("docs")
         try fm.createDirectory(at: docs, withIntermediateDirectories: true)
     }
 
-    // Tests themselves run from a temporary folder, so it isn't treated as short-lived by default.
-    func open(ephemeral: [URL] = []) -> ShelfStore { ShelfStore(directory: shelf, ephemeralRoots: ephemeral) }
+    /// Uses a stand-in for the Trash, so tests never fill the real one.
+    func open() -> ShelfStore {
+        ShelfStore(directory: support, filesDirectory: nest) { [unowned self] in
+            trashed.append($0.lastPathComponent)
+            try fm.removeItem(at: $0)
+        }
+    }
 
     func file(_ name: String, _ text: String = "hello") throws -> URL {
         let url = docs.appendingPathComponent(name)
@@ -26,107 +34,168 @@ struct ShelfStoreTests {
     }
 
     func contents(of url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
+    func visible(_ folder: URL) -> [String] {
+        ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
+    }
 
-    @Test func referencesOriginalsAndSurvivesRelaunch() throws {
+    @Test func keepsCopiesInItsFolderAndSurvivesRelaunch() async throws {
         let a = try file("a.txt"), b = try file("b.txt")
-        #expect(open().add([a, b]).added.count == 2)
+        let added = await open().add([a, b]).added
+        #expect(added.count == 2)
         let reopened = open()
-        #expect(reopened.items.map(\.path) == [a.path, b.path])
-        #expect(try fm.contentsOfDirectory(atPath: reopened.filesDirectory.path).isEmpty)
+        #expect(reopened.items.map(\.name).count == 2 && visible(nest) == ["a.txt", "b.txt"])
+        // The originals can disappear without the shelf noticing.
+        try fm.removeItem(at: a)
+        await reopened.refresh()
+        #expect(reopened.items[0].isAvailable && contents(of: reopened.items[0].url) == "hello")
     }
 
-    @Test func sameFileIsHeldOnce() throws {
+    @Test func foldersAreCopiedWhole() async throws {
+        let folder = docs.appendingPathComponent("Trip")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: folder.appendingPathComponent("x.txt"))
+        let store = open()
+        await store.add([folder])
+        #expect(contents(of: nest.appendingPathComponent("Trip/x.txt")) == "x")
+    }
+
+    @Test func sameFileIsHeldOnceUnlessItChanged() async throws {
         let store = open(), a = try file("a.txt")
-        store.add([a])
-        let again = store.add([a])
+        await store.add([a])
+        let again = await store.add([a])
         #expect(again.added.isEmpty && again.alreadyHeld == [store.items[0].id])
-        #expect(store.items.count == 1)
+        try Data("new".utf8).write(to: a)
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: a.path)
+        let changed = await store.add([a])
+        #expect(changed.added.count == 1 && store.items.count == 2)
     }
 
-    @Test func reportsFilesThatDoNotExist() {
-        let result = open().add([docs.appendingPathComponent("ghost.txt")])
+    @Test func sameNameFromElsewhereKeepsItsName() async throws {
+        let store = open()
+        await store.add([try file("a.txt", "one")])
+        let other = docs.appendingPathComponent("other")
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("two".utf8).write(to: other.appendingPathComponent("a.txt"))
+        await store.add([other.appendingPathComponent("a.txt")])
+        #expect(store.items.map(\.url.lastPathComponent) == ["a.txt", "a.txt"])
+        #expect(store.items.map { contents(of: $0.url) } == ["one", "two"])
+        // The numbered folder goes away with its file.
+        store.remove([store.items[1].id])
+        store.cleanUp(olderThan: 0)
+        #expect(visible(nest) == ["a.txt"])
+    }
+
+    @Test func aDroppedFolderNamedLikeOurSubfoldersIsNotUsedAsOne() async throws {
+        let two = docs.appendingPathComponent("2")
+        try fm.createDirectory(at: two, withIntermediateDirectories: true)
+        let store = open()
+        await store.add([two, try file("a.txt", "one")])
+        try await store.add(data: Data("two".utf8), named: "a.txt")
+        #expect(try fm.contentsOfDirectory(atPath: nest.appendingPathComponent("2").path).isEmpty)
+        #expect(contents(of: nest.appendingPathComponent("3/a.txt")) == "two")
+    }
+
+    @Test func reportsFilesThatDoNotExist() async {
+        let result = await open().add([docs.appendingPathComponent("ghost.txt")])
         #expect(result.failed == ["ghost.txt"])
     }
 
-    @Test func removingNeverDeletesTheOriginal() throws {
+    @Test func removedCopiesStayUntilTheyAreOldThenGoToTheTrash() async throws {
         let store = open(), a = try file("a.txt")
-        store.add([a])
-        store.remove(Set(store.items.map(\.id)))
-        #expect(store.items.isEmpty)
-        _ = open()
+        await store.add([a])
+        store.remove([store.items[0].id])
+        store.cleanUp(olderThan: 3600)
+        #expect(store.items.isEmpty && visible(nest) == ["a.txt"] && trashed.isEmpty)
+        // Remembered across launches.
+        let reopened = open()
+        reopened.cleanUp(olderThan: 0)
+        #expect(trashed == ["a.txt"] && visible(nest).isEmpty)
         #expect(contents(of: a) == "hello")
     }
 
-    @Test func undoPutsItemsBackInPlace() throws {
+    @Test func cleanUpLeavesTheUsersOwnFilesAlone() async throws {
         let store = open()
-        store.add([try file("a.txt"), try file("b.txt"), try file("c.txt")])
+        let own = nest.appendingPathComponent("own.txt")
+        try Data("mine".utf8).write(to: own)
+        await store.add([own, try file("a.txt")])
+        let copy = store.items[1].url
+        store.remove(Set(store.items.map(\.id)))
+        // The user replaced our copy with something of theirs.
+        try fm.removeItem(at: copy)
+        try Data("theirs".utf8).write(to: nest.appendingPathComponent("spacer.txt"))
+        try Data("theirs".utf8).write(to: copy)
+        store.cleanUp(olderThan: 0)
+        #expect(contents(of: own) == "mine" && contents(of: copy) == "theirs" && trashed.isEmpty)
+    }
+
+    @Test func aCopyTheUserMovedOutIsTheirs() async throws {
+        let store = open()
+        await store.add([try file("a.txt")])
+        let kept = root.appendingPathComponent("kept.txt")
+        try fm.moveItem(at: store.items[0].url, to: kept)
+        await store.refresh()
+        #expect(store.items[0].url.resolvingSymlinksInPath() == kept)
+        store.remove([store.items[0].id])
+        store.cleanUp(olderThan: 0)
+        #expect(contents(of: kept) == "hello" && trashed.isEmpty)
+    }
+
+    @Test func undoPutsItemsBackInPlaceAndKeepsTheirFiles() async throws {
+        let store = open()
+        await store.add([try file("a.txt"), try file("b.txt"), try file("c.txt")])
         let before = store.items
         store.remove([before[0].id, before[2].id])
         #expect(store.items == [before[1]])
         store.undoRemove()
-        #expect(store.items == before)
+        store.cleanUp(olderThan: 0)
+        #expect(store.items == before && !store.canUndoRemove)
+        #expect(visible(nest) == ["a.txt", "b.txt", "c.txt"])
+    }
+
+    @Test func cannotUndoWhatIsAlreadyInTheTrash() async throws {
+        let store = open()
+        await store.add([try file("a.txt")])
+        store.remove([store.items[0].id])
+        store.cleanUp(olderThan: 0)
         #expect(!store.canUndoRemove)
     }
 
-    @Test func undoDoesNotDuplicateAFileAddedAgain() throws {
-        let store = open(), a = try file("a.txt")
-        store.add([a])
-        store.remove([store.items[0].id])
-        store.add([a])
-        store.undoRemove()
-        #expect(store.items.count == 1)
-    }
-
-    @Test func ownedContentSurvivesUndoAndIsCleanedUpAtNextLaunch() throws {
+    @Test func leavesNothingHalfFinishedBehind() async throws {
         let store = open()
-        try store.add(data: Data("note".utf8), named: "Note.txt")
-        let url = store.items[0].url
-        store.remove([store.items[0].id])
-        #expect(contents(of: url) == "note")
-        store.undoRemove()
-        #expect(open().items.count == 1 && contents(of: url) == "note")
-        store.remove([store.items[0].id])
-        _ = open()
-        #expect(!fm.fileExists(atPath: url.path))
+        try await store.add(data: Data("note".utf8), named: "Note.txt")
+        await store.add([try file("a.txt")])
+        #expect(visible(nest) == ["Note.txt", "a.txt"])
+        #expect(try fm.contentsOfDirectory(atPath: nest.appendingPathComponent(".incoming").path).isEmpty)
+        #expect(!store.isCopying)
     }
 
-    @Test func copiesFilesFromPlacesThatGetEmptied() throws {
-        let store = open(ephemeral: [docs]), a = try file("shot.png")
-        store.add([a])
-        try fm.removeItem(at: a)
-        #expect(contents(of: store.items[0].url) == "hello")
-        #expect(store.items[0].name.hasPrefix("shot"))
-    }
-
-    @Test func followsAMovedAndRenamedFile() async throws {
+    @Test func marksDeletedFilesAndCanAddThemAgain() async throws {
         let store = open(), a = try file("a.txt")
-        store.add([a])
-        let folder = docs.appendingPathComponent("sub")
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let moved = folder.appendingPathComponent("renamed.txt")
-        try fm.moveItem(at: a, to: moved)
-        await store.refresh()
-        #expect(store.items[0].url.resolvingSymlinksInPath() == moved && store.items[0].isAvailable)
-    }
-
-    @Test func marksDeletedFilesAndRecoversWhenTheyReturn() async throws {
-        let store = open(), a = try file("a.txt")
-        store.add([a])
-        try fm.removeItem(at: a)
+        await store.add([a])
+        try fm.removeItem(at: store.items[0].url)
         await store.refresh()
         #expect(!store.items[0].isAvailable)
-        _ = try file("a.txt", "back")
-        await store.refresh()
-        #expect(store.items[0].isAvailable)
+        let again = await store.add([a])
+        #expect(again.added.count == 1)
+    }
+
+    @Test func readsTheListFromVersionOne() async throws {
+        let a = try file("a.txt")
+        try fm.createDirectory(at: support, withIntermediateDirectories: true)
+        try Data("[{\"id\":\"\(UUID().uuidString)\",\"path\":\"\(a.path)\"}]".utf8)
+            .write(to: support.appendingPathComponent("shelf.json"))
+        let store = open()
+        #expect(store.items.map(\.path) == [a.path])
+        store.remove([store.items[0].id])
+        store.cleanUp(olderThan: 0)
+        #expect(contents(of: a) == "hello") // an original, so never cleaned up
     }
 
     @Test func unreadableStateIsKeptNotOverwritten() throws {
-        try fm.createDirectory(at: shelf.appendingPathComponent("files/\(UUID().uuidString)"), withIntermediateDirectories: true)
-        try Data("not json".utf8).write(to: shelf.appendingPathComponent("shelf.json"))
-        let store = open()
-        #expect(store.items.isEmpty)
-        #expect(try fm.contentsOfDirectory(atPath: shelf.path).contains { $0.contains("unreadable") })
-        #expect(try fm.contentsOfDirectory(atPath: store.filesDirectory.path).count == 1)
+        try fm.createDirectory(at: support, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: support.appendingPathComponent("shelf.json"))
+        #expect(open().items.isEmpty)
+        #expect(try fm.contentsOfDirectory(atPath: support.path).contains { $0.contains("unreadable") })
     }
 
     @Test func fileNamesAreMadeSafe() {
